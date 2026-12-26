@@ -2,15 +2,20 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   AlertTriangle,
+  Copy,
+  Edit3,
   Eye,
   EyeOff,
   FileCode2,
+  FileDown,
   KeyRound,
   RefreshCw,
   Search,
   Send,
   ShieldAlert,
   ShieldCheck,
+  Wand2,
+  X,
 } from "lucide-react";
 import type { EnvFileReport, ScanReport } from "./types";
 
@@ -25,6 +30,10 @@ export default function App() {
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [revealValues, setRevealValues] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [editingKey, setEditingKey] = useState<string | null>(null);
+  const [editingVal, setEditingVal] = useState("");
+  const [modalTitle, setModalTitle] = useState<string | null>(null);
+  const [modalContent, setModalContent] = useState("");
 
   // Propagate state
   const [propKey, setPropKey] = useState("");
@@ -164,6 +173,21 @@ export default function App() {
             title="Workspace root folder"
           />
           <button
+            onClick={async () => {
+              try {
+                const md = await invoke<string>("export_audit", { root });
+                setModalTitle("Safe Audit Report (Markdown — zero secrets)");
+                setModalContent(md);
+              } catch (err) {
+                notify(`Export failed: ${String(err)}`);
+              }
+            }}
+            className="flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-zinc-300 hover:bg-zinc-800"
+            title="Export safe Markdown audit report"
+          >
+            <FileDown size={13} /> Audit
+          </button>
+          <button
             onClick={scan}
             disabled={scanning}
             className="flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
@@ -244,6 +268,7 @@ export default function App() {
                       <th className="px-2 py-2">Keys</th>
                       <th className="px-2 py-2">Missing</th>
                       <th className="px-2 py-2">Extra</th>
+                      <th className="px-2 py-2">Hygiene</th>
                       <th className="px-2 py-2">Secrets</th>
                       <th className="px-2 py-2">Git Safety</th>
                     </tr>
@@ -286,6 +311,15 @@ export default function App() {
                               </span>
                             ) : (
                               <span className="text-zinc-600">—</span>
+                            )}
+                          </td>
+                          <td className="px-2 py-2.5">
+                            {f.hygiene_issues.length > 0 ? (
+                              <span className="rounded bg-purple-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-purple-300">
+                                {f.hygiene_issues.length}
+                              </span>
+                            ) : (
+                              <span className="text-zinc-600">0</span>
                             )}
                           </td>
                           <td className="px-2 py-2.5">
@@ -343,6 +377,23 @@ export default function App() {
                       </p>
                     </div>
                     <button
+                      onClick={async () => {
+                        try {
+                          const tpl = await invoke<string>("make_example_template", {
+                            sourcePath: selectedFile.path,
+                          });
+                          setModalTitle(`Safe .env.example from ${selectedFile.file_name}`);
+                          setModalContent(tpl);
+                        } catch (err) {
+                          notify(`Error: ${String(err)}`);
+                        }
+                      }}
+                      className="rounded border border-zinc-700 bg-zinc-800 px-2 py-1 text-[10px] text-zinc-200 hover:bg-zinc-700"
+                      title="Generate .env.example with all values stripped"
+                    >
+                      .example
+                    </button>
+                    <button
                       onClick={() => setRevealValues(!revealValues)}
                       className="rounded border border-zinc-700 bg-zinc-800 p-1.5 text-zinc-300 hover:bg-zinc-700"
                       title={revealValues ? "Mask values" : "Reveal raw values"}
@@ -378,27 +429,104 @@ export default function App() {
                     </div>
                   )}
 
+                  {selectedFile.hygiene_issues.length > 0 && (
+                    <div className="rounded-lg border border-purple-500/30 bg-purple-500/10 p-2.5 text-xs">
+                      <div className="mb-1 flex items-center justify-between font-medium text-purple-300">
+                        <span>
+                          Hygiene issues ({selectedFile.hygiene_issues.length})
+                        </span>
+                        <button
+                          onClick={async () => {
+                            try {
+                              const msg = await invoke<string>("fix_file_hygiene", {
+                                path: selectedFile.path,
+                              });
+                              notify(msg);
+                              await scan();
+                            } catch (err) {
+                              notify(`Fix failed: ${String(err)}`);
+                            }
+                          }}
+                          className="flex items-center gap-1 rounded bg-purple-600 px-2 py-0.5 text-[10px] text-white hover:bg-purple-500"
+                        >
+                          <Wand2 size={10} /> Auto-Fix
+                        </button>
+                      </div>
+                      <div className="flex flex-col gap-0.5 text-[10px] text-purple-200">
+                        {selectedFile.hygiene_issues.slice(0, 6).map((h, i) => (
+                          <div key={i}>
+                            L{h.line_no} [{h.kind}]: {h.detail}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                   <div className="flex flex-col gap-1.5">
-                    {selectedFile.entries.map((e) => (
-                      <div
-                        key={`${e.line_no}:${e.key}`}
-                        className="rounded-md border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-[11px]"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="truncate font-mono font-semibold text-zinc-200">
-                            {e.key}
-                          </span>
-                          {e.secret_kind && (
-                            <span className="shrink-0 rounded bg-rose-500/20 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-rose-300">
-                              {e.secret_kind}
+                    {selectedFile.entries.map((e) => {
+                      const isEditing = editingKey === e.key;
+                      return (
+                        <div
+                          key={`${e.line_no}:${e.key}`}
+                          className="rounded-md border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-[11px]"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="truncate font-mono font-semibold text-zinc-200">
+                              {e.key}
                             </span>
+                            <div className="flex items-center gap-1">
+                              {e.secret_kind && (
+                                <span className="shrink-0 rounded bg-rose-500/20 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-rose-300">
+                                  {e.secret_kind}
+                                </span>
+                              )}
+                              <button
+                                onClick={() => {
+                                  if (isEditing) {
+                                    setEditingKey(null);
+                                  } else {
+                                    setEditingKey(e.key);
+                                    setEditingVal(e.value);
+                                  }
+                                }}
+                                className="text-zinc-500 hover:text-emerald-400"
+                                title="Edit value inline"
+                              >
+                                <Edit3 size={11} />
+                              </button>
+                            </div>
+                          </div>
+                          {isEditing ? (
+                            <div className="mt-1.5 flex gap-1">
+                              <input
+                                value={editingVal}
+                                onChange={(ev) => setEditingVal(ev.target.value)}
+                                className="min-w-0 flex-1 rounded border border-zinc-700 bg-zinc-900 px-1.5 py-0.5 font-mono text-[11px]"
+                              />
+                              <button
+                                onClick={async () => {
+                                  await invoke("propagate_key", {
+                                    targetPaths: [selectedFile.path],
+                                    key: e.key,
+                                    value: editingVal,
+                                  });
+                                  setEditingKey(null);
+                                  notify(`Saved ${e.key} (.bak created)`);
+                                  await scan();
+                                }}
+                                className="rounded bg-emerald-600 px-2 py-0.5 text-[10px] text-white"
+                              >
+                                Save
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="mt-0.5 truncate font-mono text-zinc-400">
+                              {revealValues ? e.value || "(empty)" : e.masked}
+                            </div>
                           )}
                         </div>
-                        <div className="mt-0.5 truncate font-mono text-zinc-400">
-                          {revealValues ? e.value || "(empty)" : e.masked}
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -589,6 +717,33 @@ export default function App() {
           </form>
         )}
       </main>
+
+      {modalTitle && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+          <div className="flex max-h-[80vh] w-full max-w-2xl flex-col rounded-xl border border-zinc-700 bg-zinc-900 p-5 shadow-2xl">
+            <div className="mb-3 flex items-center justify-between">
+              <h2 className="text-sm font-semibold">{modalTitle}</h2>
+              <button onClick={() => setModalTitle(null)}>
+                <X size={16} />
+              </button>
+            </div>
+            <pre className="min-h-0 flex-1 overflow-auto rounded-lg bg-zinc-950 p-3 font-mono text-xs text-zinc-300">
+              {modalContent}
+            </pre>
+            <div className="mt-3 flex justify-end gap-2">
+              <button
+                onClick={() => {
+                  navigator.clipboard.writeText(modalContent);
+                  notify("Copied to clipboard");
+                }}
+                className="flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500"
+              >
+                <Copy size={13} /> Copy
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {toast && (
         <div className="fixed bottom-4 left-1/2 z-50 -translate-x-1/2 rounded-lg border border-zinc-700 bg-zinc-900 px-4 py-2 text-xs text-zinc-100 shadow-lg">

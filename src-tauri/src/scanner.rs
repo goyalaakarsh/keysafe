@@ -19,6 +19,14 @@ pub struct EnvEntry {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HygieneIssue {
+    pub line_no: usize,
+    pub key: String,
+    pub kind: String,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EnvFileReport {
     pub path: String,
     pub file_name: String,
@@ -30,6 +38,7 @@ pub struct EnvFileReport {
     pub entries: Vec<EnvEntry>,
     pub secret_count: usize,
     pub empty_count: usize,
+    pub hygiene_issues: Vec<HygieneIssue>,
     pub missing_from_example: Vec<String>,
     pub extra_not_in_example: Vec<String>,
 }
@@ -251,6 +260,7 @@ fn inspect_env_file(path: &Path, scan_root: &Path) -> EnvFileReport {
 
     let raw = fs::read_to_string(path).unwrap_or_default();
     let entries = parse_env_entries(&raw);
+    let hygiene_issues = check_hygiene(&raw);
     let secret_count = entries.iter().filter(|e| e.secret_kind.is_some()).count();
     let empty_count = entries.iter().filter(|e| e.is_empty).count();
 
@@ -265,6 +275,7 @@ fn inspect_env_file(path: &Path, scan_root: &Path) -> EnvFileReport {
         entries,
         secret_count,
         empty_count,
+        hygiene_issues,
         missing_from_example: Vec::new(),
         extra_not_in_example: Vec::new(),
     }
@@ -472,6 +483,162 @@ pub fn upsert_env_key(file_path: &str, key: &str, value: &str) -> Result<String,
     } else {
         format!("Added {key} to {} (.bak saved)", path.display())
     })
+}
+
+/// dotenv-linter-style hygiene checks (duplicates, unquoted spaces, trailing whitespace, lowercase keys).
+pub fn check_hygiene(raw: &str) -> Vec<HygieneIssue> {
+    let mut issues = Vec::new();
+    let mut seen = BTreeSet::new();
+    for (idx, line) in raw.lines().enumerate() {
+        let line_no = idx + 1;
+        if line != line.trim_end() {
+            issues.push(HygieneIssue {
+                line_no,
+                key: String::new(),
+                kind: "TrailingWhitespace".into(),
+                detail: "Line has trailing spaces or tabs".into(),
+            });
+        }
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let body = trimmed.strip_prefix("export ").unwrap_or(trimmed).trim();
+        let Some((k_raw, v_raw)) = body.split_once('=') else {
+            continue;
+        };
+        let key = k_raw.trim().to_string();
+        if !seen.insert(key.clone()) {
+            issues.push(HygieneIssue {
+                line_no,
+                key: key.clone(),
+                kind: "DuplicatedKey".into(),
+                detail: format!("Key '{key}' appears more than once"),
+            });
+        }
+        if key.chars().any(|c| c.is_ascii_lowercase()) {
+            issues.push(HygieneIssue {
+                line_no,
+                key: key.clone(),
+                kind: "LowercaseKey".into(),
+                detail: format!("Key '{key}' contains lowercase characters"),
+            });
+        }
+        let v = v_raw.trim();
+        let is_quoted = (v.starts_with('"') && v.ends_with('"'))
+            || (v.starts_with('\'') && v.ends_with('\''));
+        if !is_quoted && v.contains(' ') && !v.contains(" #") {
+            issues.push(HygieneIssue {
+                line_no,
+                key: key.clone(),
+                kind: "UnquotedSpace".into(),
+                detail: "Value contains spaces without quotes".into(),
+            });
+        }
+    }
+    issues
+}
+
+/// Auto-fix safe hygiene issues (saves .bak first, strips trailing whitespace, quotes spaced values).
+pub fn fix_hygiene(file_path: &str) -> Result<String, String> {
+    let path = Path::new(file_path);
+    let raw = fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let bak = format!("{}.bak", path.display());
+    let _ = fs::copy(path, &bak);
+
+    let mut fixed = 0usize;
+    let mut out = Vec::new();
+    for line in raw.lines() {
+        let mut cur = line.trim_end().to_string();
+        if cur.len() != line.len() {
+            fixed += 1;
+        }
+        let trimmed = cur.trim();
+        if !trimmed.is_empty() && !trimmed.starts_with('#') {
+            let prefix = if trimmed.starts_with("export ") { "export " } else { "" };
+            let body = trimmed.strip_prefix("export ").unwrap_or(trimmed).trim();
+            if let Some((k_raw, v_raw)) = body.split_once('=') {
+                let v = v_raw.trim();
+                let is_quoted = (v.starts_with('"') && v.ends_with('"'))
+                    || (v.starts_with('\'') && v.ends_with('\''));
+                if !is_quoted && v.contains(' ') && !v.contains(" #") {
+                    cur = format!("{prefix}{}=\"{v}\"", k_raw.trim());
+                    fixed += 1;
+                }
+            }
+        }
+        out.push(cur);
+    }
+    let mut content = out.join("\n");
+    if !content.ends_with('\n') {
+        content.push('\n');
+    }
+    fs::write(path, content).map_err(|e| e.to_string())?;
+    Ok(format!("Fixed {fixed} hygiene issue(s) in {} (.bak saved)", path.display()))
+}
+
+/// Generates a clean `.env.example` template with all values stripped safely.
+pub fn generate_example_template(source_path: &str) -> Result<String, String> {
+    let src = Path::new(source_path);
+    let raw = fs::read_to_string(src).map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            out.push(line.to_string());
+            continue;
+        }
+        let prefix = if trimmed.starts_with("export ") { "export " } else { "" };
+        let body = trimmed.strip_prefix("export ").unwrap_or(trimmed).trim();
+        if let Some((k_raw, _)) = body.split_once('=') {
+            out.push(format!("{prefix}{}=\"\"", k_raw.trim()));
+        } else {
+            out.push(line.to_string());
+        }
+    }
+    let mut content = out.join("\n");
+    if !content.ends_with('\n') {
+        content.push('\n');
+    }
+    Ok(content)
+}
+
+/// Safe Markdown audit summary (zero secret values included).
+pub fn export_audit_markdown(report: &ScanReport) -> String {
+    let mut md = format!(
+        "# Env Sentinel Audit Report\n- Root: `{}`\n- Repos: **{}** | Files: **{}**\n- Drift vs `.env.example`: **{}**\n- Secrets detected: **{}** | Unignored files: **{}**\n\n",
+        report.root, report.total_repos, report.total_files, report.total_drift_issues, report.total_alerts, report.unignored_files
+    );
+    if !report.alerts.is_empty() {
+        md.push_str("## Secret Alerts (Masked)\n");
+        for a in &report.alerts {
+            md.push_str(&format!(
+                "- `{}/{}` line {}: **{}** `{}` ({}){}\n",
+                a.repo_name,
+                a.file_name,
+                a.line_no,
+                a.key,
+                a.masked,
+                a.secret_kind,
+                if a.unignored_leak_risk { " — **NOT GITIGNORED**" } else { "" }
+            ));
+        }
+        md.push('\n');
+    }
+    md.push_str("## File Summary\n");
+    for f in &report.files {
+        md.push_str(&format!(
+            "- `{}/{}`: {} keys, {} missing, {} extra, {} hygiene issues, gitignored=`{}`\n",
+            f.repo_name,
+            f.file_name,
+            f.entries.len(),
+            f.missing_from_example.len(),
+            f.extra_not_in_example.len(),
+            f.hygiene_issues.len(),
+            f.is_gitignored
+        ));
+    }
+    md
 }
 
 #[cfg(test)]

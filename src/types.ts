@@ -7,6 +7,13 @@ export interface EnvEntry {
   secret_kind: string | null;
 }
 
+export interface HygieneIssue {
+  line_no: number;
+  key: string;
+  kind: string;
+  detail: string;
+}
+
 export interface EnvFileReport {
   path: string;
   file_name: string;
@@ -18,6 +25,7 @@ export interface EnvFileReport {
   entries: EnvEntry[];
   secret_count: number;
   empty_count: number;
+  hygiene_issues: HygieneIssue[];
   missing_from_example: string[];
   extra_not_in_example: string[];
 }
