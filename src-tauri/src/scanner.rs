@@ -5,6 +5,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+fn silent_cmd(prog: &str) -> Command {
+    let mut c = Command::new(prog);
+    #[cfg(windows)]
+    c.creation_flags(CREATE_NO_WINDOW);
+    c
+}
 use std::sync::OnceLock;
 use walkdir::{DirEntry, WalkDir};
 
@@ -299,7 +310,7 @@ fn find_git_root(start: &Path, stop: &Path) -> (PathBuf, bool) {
 
 fn check_gitignored(repo_root: &Path, file_path: &Path) -> bool {
     let rel = file_path.strip_prefix(repo_root).unwrap_or(file_path);
-    Command::new("git")
+    silent_cmd("git")
         .arg("-C")
         .arg(repo_root)
         .args(["check-ignore", "-q"])
