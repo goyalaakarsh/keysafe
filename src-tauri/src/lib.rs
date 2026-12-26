@@ -5,38 +5,54 @@ use scanner::{
     ScanReport,
 };
 
-#[tauri::command]
-fn scan_root(root: String) -> Result<ScanReport, String> {
-    scan_workspace(&root)
+async fn bg_res<T, F>(f: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|e| format!("worker error: {e}"))?
 }
 
 #[tauri::command]
-fn propagate_key(
+async fn scan_root(root: String) -> Result<ScanReport, String> {
+    bg_res(move || scan_workspace(&root)).await
+}
+
+#[tauri::command]
+async fn propagate_key(
     target_paths: Vec<String>,
     key: String,
     value: String,
 ) -> Result<Vec<String>, String> {
-    let mut results = Vec::new();
-    for p in target_paths {
-        results.push(upsert_env_key(&p, &key, &value)?);
-    }
-    Ok(results)
+    bg_res(move || {
+        let mut results = Vec::new();
+        for p in target_paths {
+            results.push(upsert_env_key(&p, &key, &value)?);
+        }
+        Ok(results)
+    })
+    .await
 }
 
 #[tauri::command]
-fn fix_file_hygiene(path: String) -> Result<String, String> {
-    fix_hygiene(&path)
+async fn fix_file_hygiene(path: String) -> Result<String, String> {
+    bg_res(move || fix_hygiene(&path)).await
 }
 
 #[tauri::command]
-fn make_example_template(source_path: String) -> Result<String, String> {
-    generate_example_template(&source_path)
+async fn make_example_template(source_path: String) -> Result<String, String> {
+    bg_res(move || generate_example_template(&source_path)).await
 }
 
 #[tauri::command]
-fn export_audit(root: String) -> Result<String, String> {
-    let report = scan_workspace(&root)?;
-    Ok(export_audit_markdown(&report))
+async fn export_audit(root: String) -> Result<String, String> {
+    bg_res(move || {
+        let report = scan_workspace(&root)?;
+        Ok(export_audit_markdown(&report))
+    })
+    .await
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
