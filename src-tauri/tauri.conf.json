@@ -1,33 +1,35 @@
 {
-  "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Keysafe",
-  "version": "0.1.0",
-  "identifier": "com.aakarsh.envsentinel",
-  "build": {
-    "beforeDevCommand": "pnpm dev",
-    "devUrl": "http://localhost:1421",
-    "beforeBuildCommand": "pnpm build",
-    "frontendDist": "../dist"
-  },
-  "app": {
-    "windows": [
-      {
-        "title": "Keysafe",
-        "width": 1240,
-        "height": 800,
-        "minWidth": 900,
-        "minHeight": 560,
-        "resizable": true
-      }
-    ],
-    "security": {
-      "csp": null
-    }
-  },
-  "bundle": {
-    "active": false,
-    "icon": [
-      "icons/icon.ico"
-    ]
-  }
+    "$schema":  "https://schema.tauri.app/config/2",
+    "productName":  "Keysafe",
+    "version":  "0.1.0",
+    "identifier":  "com.aakarsh.envsentinel",
+    "build":  {
+                  "beforeDevCommand":  "pnpm dev",
+                  "devUrl":  "http://localhost:1421",
+                  "beforeBuildCommand":  "pnpm build",
+                  "frontendDist":  "../dist"
+              },
+    "app":  {
+                "windows":  [
+                                {
+                                    "title":  "Keysafe",
+                                    "width":  1240,
+                                    "height":  800,
+                                    "minWidth":  900,
+                                    "minHeight":  560,
+                                    "resizable":  true
+                                }
+                            ],
+                "security":  {
+                                 "csp":  null
+                             }
+            },
+    "bundle":  {
+                   "active":  false,
+                   "icon":  [
+                                "icons/icon.ico"
+                            ],
+                   "publisher":  "Aakarsh Goyal",
+                   "copyright":  "© 2026 Aakarsh Goyal"
+               }
 }
