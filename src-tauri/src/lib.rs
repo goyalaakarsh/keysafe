@@ -56,6 +56,20 @@ async fn export_audit(root: String) -> Result<String, String> {
     .await
 }
 
+#[tauri::command]
+fn open_url(url: String) -> Result<(), String> {
+    let mut cmd = std::process::Command::new("rundll32");
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    cmd.args(["url.dll,FileProtocolHandler", url.trim()])
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -64,6 +78,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            open_url,
             scan_root,
             propagate_key,
             fix_file_hygiene,
