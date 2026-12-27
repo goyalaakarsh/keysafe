@@ -1,4 +1,5 @@
 mod scanner;
+mod window_state;
 
 use scanner::{
     export_audit_markdown, fix_hygiene, generate_example_template, scan_workspace, upsert_env_key,
@@ -58,6 +59,10 @@ async fn export_audit(root: String) -> Result<String, String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .setup(|app| {
+            window_state::init(app);
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             scan_root,
             propagate_key,
